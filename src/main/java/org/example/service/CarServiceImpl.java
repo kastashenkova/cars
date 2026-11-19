@@ -10,6 +10,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.example.aspect.AuditAction;
 import org.example.dto.CarRequestDto;
+import org.example.dto.CarSummaryDto;
 import org.example.dto.UpdateCarStatusRequestDto;
 import org.example.entity.CarEntity;
 import org.example.dto.CarResponseDto;
@@ -21,11 +22,19 @@ import org.example.exception.InvalidCurrencyException;
 import org.example.repository.CarRepository;
 import org.example.service.fuel_strategy.FuelStrategy;
 import org.example.service.transmission_strategy.TransmissionStrategy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.CachePut;
+import org.springframework.cache.annotation.Cacheable;
+import org.springframework.cache.annotation.Caching;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class CarServiceImpl implements CarService {
+    private static final Logger log = LoggerFactory.getLogger(CarServiceImpl.class);
+
     private final CarRepository carRepository;
     private final Map<String, FuelStrategy> fuelStrategyMap;
     private final Map<String, TransmissionStrategy> transmissionStrategyMap;
@@ -50,6 +59,23 @@ public class CarServiceImpl implements CarService {
     }
 
     @Override
+    @Transactional(readOnly = true)
+    @Cacheable(value = "car_summaries", key = "'global'", sync = true)
+    public CarSummaryDto getSummary() {
+        log.info("Calculation of aggregated analytical metrics for a car system from a database");
+
+        long total = carRepository.count();
+        long carsWithElectricFuelType = carRepository.countCarsWithElectricFuelType();
+        long carsWithAutomaticTransmissionType = carRepository.countCarsWithAutomaticTransmissionType();
+        long availableCars = carRepository.countAvailableCars();
+
+        return new CarSummaryDto(total,
+                carsWithElectricFuelType,
+                carsWithAutomaticTransmissionType,
+                availableCars);
+    }
+
+    @Override
     @AuditAction(action = "RENTAL_SURCHARGE_IN_CURRENCY")
     public BigDecimal calculateRentalSurchargeInInternationalCurrency(String carId, String currency) {
         CarEntity car = carRepository.findById(carId)
@@ -65,6 +91,7 @@ public class CarServiceImpl implements CarService {
     @Override
     @Transactional
     @AuditAction(action = "CREATE_CAR", logParameters = false)
+    @CacheEvict(value = "car_summaries", allEntries = true)
     public CarResponseDto createCar(CarRequestDto carRequestDto) {
         String id = (carRequestDto.carId() != null && !carRequestDto.carId().isBlank())
                 ? carRequestDto.carId()
@@ -128,10 +155,13 @@ public class CarServiceImpl implements CarService {
 
     @Override
     @AuditAction(action = "GET_CAR")
+    @Cacheable(value = "cars", key = "#id")
     public CarResponseDto getCar(String id) {
         CarEntity car = carRepository.findById(id)
                 .orElseThrow(() -> new CarNotFoundException("Car does not exist with id: " + id));
-        System.out.println(car);
+
+        log.info("Found car: {}", car);
+
         return mapToResponse(car);
     }
 
@@ -139,7 +169,8 @@ public class CarServiceImpl implements CarService {
     @AuditAction(action = "GET_CARS")
     public List<CarResponseDto> getCars() {
         List<CarEntity> cars = new ArrayList<>(carRepository.findAll());
-        System.out.println(cars);
+
+        log.info("All cars: {}", cars);
 
         return cars.stream()
                 .map(this::mapToResponse)
@@ -149,6 +180,10 @@ public class CarServiceImpl implements CarService {
     @Transactional
     @Override
     @AuditAction(action = "UPDATE_STATUS", logParameters = false)
+    @Caching(
+            put = @CachePut(value = "cars", key = "#result.carId()"),
+            evict = @CacheEvict(value = "car_summaries", allEntries = true)
+    )
     public CarResponseDto updateCarStatus(String id, UpdateCarStatusRequestDto statusRequestDto) {
         CarEntity car = carRepository.findById(id)
                 .orElseThrow(() ->
@@ -176,6 +211,10 @@ public class CarServiceImpl implements CarService {
     @Override
     @Transactional
     @AuditAction(action = "DELETE_CAR", logParameters = false)
+    @Caching(evict = {
+            @CacheEvict(value = "cars", key = "#id"),
+            @CacheEvict(value = "car_summaries", allEntries = true)
+    })
     public void deleteCar(String id) {
         carRepository.findById(id)
                 .orElseThrow(
