@@ -6,6 +6,7 @@ import org.example.dto.CarRequestDto;
 import org.example.dto.CarResponseDto;
 import org.example.dto.CarSummaryDto;
 import org.example.dto.UpdateCarStatusRequestDto;
+import org.example.dto.ai.AIAnalysisResponseDto;
 
 public interface CarService {
     CarResponseDto createCar(CarRequestDto carRequestDto);
@@ -15,4 +16,5 @@ public interface CarService {
     void deleteCar(String id);
     BigDecimal calculateRentalSurchargeInInternationalCurrency(String carId, String currency);
     CarSummaryDto getSummary();
+    AIAnalysisResponseDto inspectMarket(String question);
 }

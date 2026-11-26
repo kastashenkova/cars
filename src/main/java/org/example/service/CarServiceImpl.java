@@ -10,10 +10,11 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.example.aspect.AuditAction;
 import org.example.dto.CarRequestDto;
+import org.example.dto.CarResponseDto;
 import org.example.dto.CarSummaryDto;
 import org.example.dto.UpdateCarStatusRequestDto;
+import org.example.dto.ai.AIAnalysisResponseDto;
 import org.example.entity.CarEntity;
-import org.example.dto.CarResponseDto;
 import org.example.entity.enums.CarStatus;
 import org.example.exception.CarNotFoundException;
 import org.example.exception.DuplicateCarException;
@@ -24,6 +25,7 @@ import org.example.service.fuel_strategy.FuelStrategy;
 import org.example.service.transmission_strategy.TransmissionStrategy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.cache.annotation.CacheEvict;
 import org.springframework.cache.annotation.CachePut;
 import org.springframework.cache.annotation.Cacheable;
@@ -40,10 +42,13 @@ public class CarServiceImpl implements CarService {
     private final Map<String, TransmissionStrategy> transmissionStrategyMap;
     private final Map<String, Function<BigDecimal, BigDecimal>> converters;
 
+    private final ChatClient chatClient;
+
     public CarServiceImpl(CarRepository carRepository,
                           List <FuelStrategy> fuelStrategyList,
                           List <TransmissionStrategy> transmissionStrategyList,
-                          Map<String, Function<BigDecimal, BigDecimal>> converters) {
+                          Map<String, Function<BigDecimal, BigDecimal>> converters,
+                          ChatClient chatClient) {
         this.carRepository = carRepository;
         this.fuelStrategyMap = fuelStrategyList.stream()
                 .collect(Collectors.toMap(
@@ -56,6 +61,24 @@ public class CarServiceImpl implements CarService {
                         Function.identity()
                 ));
         this.converters = converters;
+        this.chatClient = chatClient;
+    }
+
+    @Override
+    public AIAnalysisResponseDto inspectMarket(String question) {
+        try {
+            AIAnalysisResponseDto res = chatClient.prompt()
+                    .user(userSpec -> userSpec
+                            .text("Analyze the following car deal or pricing inquiry: {question}")
+                            .param("question", question))
+                    .call()
+                    .entity(AIAnalysisResponseDto.class);
+
+            return res != null ? res : analysisFallback();
+
+        } catch (Exception ex) {
+            return analysisFallback();
+        }
     }
 
     @Override
@@ -236,6 +259,15 @@ public class CarServiceImpl implements CarService {
                 entity.getBaseFee(),
                 entity.getRentalSurcharge(),
                 entity.getCarStatus()
+        );
+    }
+
+    private AIAnalysisResponseDto analysisFallback() {
+        return new AIAnalysisResponseDto(
+                "UNAVAILABLE",
+                "UNKNOWN",
+                "MANUAL_REVIEW",
+                "AI analysis service is temporarily unavailable. Please, evaluate the deal manually!"
         );
     }
 }
